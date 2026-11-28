@@ -1,0 +1,60 @@
+name: 构建汉化版 APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: 检出源码（含子模块）
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: 设置 JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 安装 Android SDK 组件
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM="$ANDROID_HOME/tools/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          "$SDKM" "ndk;29.0.14206865" || echo "NDK 跳过，交由 AGP 自动处理"
+
+      - name: 校验汉化资源
+        run: |
+          test -f manager/src/main/res/values-zh-rCN/strings.xml
+          echo "中文字符串条目数：$(grep -c '<string ' manager/src/main/res/values-zh-rCN/strings.xml)"
+
+      - name: 生成签名密钥
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/ax-zh.jks" \
+            -alias axzh -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass axzh123456 -keypass axzh123456 \
+            -dname "CN=AxManager ZH, OU=Community, O=Community, L=CN, S=CN, C=CN"
+          cat > local.properties <<EOF
+          signing.storeFile=$RUNNER_TEMP/ax-zh.jks
+          signing.storePassword=axzh123456
+          signing.keyAlias=axzh
+          signing.keyPassword=axzh123456
+          EOF
+
+      - name: 编译 Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :manager:assembleRelease --no-daemon --stacktrace
+
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AxManager-汉化版-APK
+          path: manager/build/outputs/apk/release/*.apk
+          if-no-files-found: error
